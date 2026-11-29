@@ -1,0 +1,94 @@
+name: Update cask
+
+on:
+  schedule:
+    - cron: "0 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: update-cask
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check for a new bateri release
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cask=Casks/bateri.rb
+
+          release=$(gh release view -R bateri/bateri --json tagName,assets)
+          tag=$(jq -r '.tagName' <<<"$release")
+          latest=${tag#v}
+          current=$(sed -nE 's/^  version "([^"]+)"$/\1/p' "$cask")
+          echo "current=$current latest=$latest"
+
+          if [ "$latest" = "$current" ]; then
+            echo "Cask is up to date."
+            echo "updated=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "$(printf '%s\n%s\n' "$current" "$latest" | sort -V | tail -n1)" != "$latest" ]; then
+            echo "Latest release $latest is older than cask version $current; skipping."
+            echo "updated=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          sha=$(jq -r '.assets[] | select(.name == "bateri.dmg") | .digest // empty' <<<"$release")
+          sha=${sha#sha256:}
+          if [ -z "$sha" ]; then
+            url="https://github.com/bateri/bateri/releases/download/${tag}/bateri.dmg"
+            curl -fL --progress-bar -o bateri.dmg "$url"
+            sha=$(sha256sum bateri.dmg | cut -d' ' -f1)
+            rm -f bateri.dmg
+          fi
+
+          sed -i -E \
+            -e "s/^  version \"[^\"]+\"$/  version \"${latest}\"/" \
+            -e "s/^  sha256 \"[0-9a-f]+\"$/  sha256 \"${sha}\"/" \
+            "$cask"
+          git diff
+
+          {
+            echo "updated=true"
+            echo "version=$latest"
+            echo "tag=$tag"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Check for an existing pull request
+        id: existing
+        if: steps.check.outputs.updated == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: update-bateri-${{ steps.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          pr=$(gh pr list -R "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json url --jq '.[0].url // empty')
+          if [ -n "$pr" ]; then
+            echo "Pull request already exists: $pr"
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Open pull request
+        if: steps.check.outputs.updated == 'true' && steps.existing.outputs.exists == 'false'
+        uses: peter-evans/create-pull-request@v7
+        with:
+          branch: update-bateri-${{ steps.check.outputs.version }}
+          commit-message: "bateri ${{ steps.check.outputs.version }}"
+          title: "bateri ${{ steps.check.outputs.version }}"
+          body: |
+            Updates the `bateri` cask to [${{ steps.check.outputs.tag }}](https://github.com/bateri/bateri/releases/tag/${{ steps.check.outputs.tag }}).
+          delete-branch: true
