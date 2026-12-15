@@ -1,6 +1,6 @@
 cask "bateri" do
-  version "0.35.0"
-  sha256 "9160fc8ada0ab156c7385e5b76e7b4f2b91c56e8e96988bb23dd27998d2fec3a"
+  version "0.36.0"
+  sha256 "225c65dfc87f6536015fa8ab91ace79197e2ab86ac759f13001f7620895d826e"
 
   url "https://github.com/bateri/bateri/releases/download/v#{version}/bateri.dmg"
   name "bateri"
